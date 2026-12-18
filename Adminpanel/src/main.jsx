@@ -7,9 +7,11 @@ import App from './App.jsx'
 import { AdminProvider } from './state/AdminContext.jsx'
 import { ThemeProvider } from './state/ThemeContext.jsx'
 
+const routerBase = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '') || '/'
+
 createRoot(document.getElementById('root')).render(
   <StrictMode>
-    <BrowserRouter basename="/admin">
+    <BrowserRouter basename={routerBase}>
       <ThemeProvider>
         <AdminProvider>
           <App />
