@@ -73,6 +73,7 @@ router.get(
       success: true,
       data: {
         id: user.id,
+        role: req.user.role || "user",
         name: user.name,
         email: user.email,
         phone: user.phone,

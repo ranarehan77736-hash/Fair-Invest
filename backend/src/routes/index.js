@@ -24,7 +24,7 @@ router.get("/site-links", async (_req, res, next) => {
   try {
     const rows = await db("site_links")
       .select("id", "title", "url", "sort_order as sortOrder")
-      .where({ is_active: 1 })
+      .where({ is_active: true })
       .orderBy([{ column: "sort_order", order: "asc" }, { column: "id", order: "asc" }]);
     res.json({ success: true, data: rows });
   } catch (error) {
@@ -48,7 +48,7 @@ router.get("/payment-accounts", async (req, res, next) => {
         "logo_path as logoPath",
         "sort_order as sortOrder",
       )
-      .where({ is_active: 1 });
+      .where({ is_active: true });
     if (method) query.andWhere({ method });
     const rows = await query.orderBy([{ column: "sort_order", order: "asc" }, { column: "id", order: "asc" }]);
     res.json({ success: true, data: rows });

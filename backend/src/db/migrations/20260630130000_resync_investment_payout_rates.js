@@ -9,7 +9,17 @@ exports.up = async function up(knex) {
   const hasInvColumn = await knex.schema.hasColumn("investments", "payout_daily_return_percent");
   if (!hasPlanColumn || !hasInvColumn) return;
 
-  if (knex.client.config.client === 'sqlite3') {
+  if (knex.client.config.client === "pg") {
+    await knex.raw(`
+      UPDATE investments i
+      SET payout_daily_return_percent = p.payout_daily_return_percent
+      FROM investment_plans p
+      WHERE p.id = i.plan_id
+        AND i.status = 'active'
+        AND p.payout_daily_return_percent IS NOT NULL
+        AND p.payout_daily_return_percent > 0
+    `);
+  } else if (knex.client.config.client === "sqlite3") {
     const plans = await knex("investment_plans")
       .select("id", "payout_daily_return_percent")
       .whereNotNull("payout_daily_return_percent")

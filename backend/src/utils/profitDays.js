@@ -19,9 +19,25 @@ function usesSessionTimezone() {
  * Prefer CURDATE() when connection timezone is Asia/Karachi / +05:00
  * to avoid double-shifting midnight.
  */
+function resolveActiveDbDialect() {
+  const explicit = String(process.env.DB_CLIENT || "").trim().toLowerCase();
+  if (explicit === "pg" || explicit === "postgres" || explicit === "postgresql") return "pg";
+  if (explicit === "mysql" || explicit === "mysql2") return "mysql2";
+  if (explicit === "sqlite" || explicit === "sqlite3") return "sqlite3";
+
+  const dbUrl = String(process.env.POSTGRES_URL || process.env.DATABASE_URL || "").trim();
+  if (process.env.POSTGRES_URL || /^postgres(ql)?:\/\//i.test(dbUrl) || process.env.PGHOST) {
+    return "pg";
+  }
+  if (process.env.MYSQL_URL || /^mysql2?:\/\//i.test(dbUrl) || process.env.MYSQLHOST || process.env.DB_HOST) {
+    return "mysql2";
+  }
+  return process.env.NODE_ENV === "production" ? "pg" : "sqlite3";
+}
+
 function buildCompletedDaysSql({ planAlias = "p", investmentAlias = "i" } = {}) {
-  const isSqlite = process.env.DB_CLIENT === 'sqlite3' || (!process.env.DB_HOST && !process.env.DB_USER);
-  if (isSqlite) {
+  const dialect = resolveActiveDbDialect();
+  if (dialect === "sqlite3") {
     return `
       MIN(
         ${planAlias}.duration_days,
@@ -31,6 +47,38 @@ function buildCompletedDaysSql({ planAlias = "p", investmentAlias = "i" } = {}) 
   }
 
   const mode = getProfitDayMode();
+
+  if (dialect === "pg") {
+    if (mode === "rolling") {
+      return `
+        LEAST(
+          ${planAlias}.duration_days,
+          GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (NOW() - COALESCE(${investmentAlias}.created_at, ${investmentAlias}.start_date))) / 86400)::integer)
+        )
+      `;
+    }
+    if (usesSessionTimezone()) {
+      return `
+        LEAST(
+          ${planAlias}.duration_days,
+          GREATEST(0, (CURRENT_DATE - (COALESCE(${investmentAlias}.created_at, ${investmentAlias}.start_date))::date))
+        )
+      `;
+    }
+    const offsetHours = getProfitUtcOffsetHours();
+    const nowExpr = offsetHours === 0 ? "NOW()" : `(NOW() + INTERVAL '${offsetHours} hours')`;
+    const startExpr =
+      offsetHours === 0
+        ? `COALESCE(${investmentAlias}.created_at, ${investmentAlias}.start_date)`
+        : `(COALESCE(${investmentAlias}.created_at, ${investmentAlias}.start_date) + INTERVAL '${offsetHours} hours')`;
+    return `
+      LEAST(
+        ${planAlias}.duration_days,
+        GREATEST(0, ((${nowExpr})::date - (${startExpr})::date))
+      )
+    `;
+  }
+
   if (mode === "rolling") {
     return `
       LEAST(
@@ -66,9 +114,19 @@ function buildCompletedDaysSql({ planAlias = "p", investmentAlias = "i" } = {}) 
 }
 
 function buildMaturedWhereSql({ planAlias = "investment_plans", investmentAlias = "investments" } = {}) {
-  const isSqlite = process.env.DB_CLIENT === 'sqlite3' || (!process.env.DB_HOST && !process.env.DB_USER);
-  if (isSqlite) {
+  const dialect = resolveActiveDbDialect();
+  if (dialect === "sqlite3") {
     return `CAST(julianday('now') - julianday(${investmentAlias}.start_date) AS INTEGER) >= ${planAlias}.duration_days`;
+  }
+  if (dialect === "pg") {
+    if (usesSessionTimezone()) {
+      return `(CURRENT_DATE - (${investmentAlias}.start_date)::date) >= ${planAlias}.duration_days`;
+    }
+    const offsetHours = getProfitUtcOffsetHours();
+    if (offsetHours === 0) {
+      return `(CURRENT_DATE - (${investmentAlias}.start_date)::date) >= ${planAlias}.duration_days`;
+    }
+    return `(((NOW() + INTERVAL '${offsetHours} hours')::date) - ((${investmentAlias}.start_date + INTERVAL '${offsetHours} hours')::date)) >= ${planAlias}.duration_days`;
   }
   if (usesSessionTimezone()) {
     return `DATEDIFF(CURDATE(), DATE(${investmentAlias}.start_date)) >= ${planAlias}.duration_days`;

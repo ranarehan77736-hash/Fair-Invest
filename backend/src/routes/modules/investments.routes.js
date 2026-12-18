@@ -42,7 +42,7 @@ router.get(
         "features",
         "image_path as imagePath",
       )
-      .where({ is_active: 1 })
+      .where({ is_active: true })
       .orderBy("id", "asc");
 
     res.json({
@@ -150,7 +150,7 @@ router.post(
   requireAuth,
   validate(investSchema),
   asyncHandler(async (req, res) => {
-    const plan = await db("investment_plans").where({ id: req.body.planId, is_active: 1 }).first();
+    const plan = await db("investment_plans").where({ id: req.body.planId, is_active: true }).first();
     if (!plan) throw new ApiError(404, "Plan not found");
     if (Number(req.body.amount) < Number(plan.min_amount)) throw new ApiError(400, "Amount below minimum");
     if (plan.max_amount && Number(req.body.amount) > Number(plan.max_amount)) throw new ApiError(400, "Amount above maximum");

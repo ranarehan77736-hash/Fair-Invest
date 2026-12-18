@@ -1,10 +1,11 @@
 const ApiError = require("../utils/ApiError");
+const { insertReturningId } = require("../utils/dbHelpers");
 
 async function getOrCreateWallet(db, userId, trx = null) {
   const q = trx || db;
   let wallet = await q("wallets").where({ user_id: userId }).first();
   if (!wallet) {
-    const [id] = await q("wallets").insert({ user_id: userId, balance: 0, locked_balance: 0 });
+    const id = await insertReturningId(q, "wallets", { user_id: userId, balance: 0, locked_balance: 0 });
     wallet = await q("wallets").where({ id }).first();
   }
   return wallet;
@@ -13,7 +14,7 @@ async function getOrCreateWallet(db, userId, trx = null) {
 async function adjustWalletBalance(db, { userId, delta, reason, reference }, trx) {
   const q = trx || db;
   const wallet = await getOrCreateWallet(db, userId, q);
-  const nextBalance = Number(wallet.balance) + Number(delta);
+  const nextBalance = Number((Number(wallet.balance) + Number(delta)).toFixed(4));
   if (nextBalance < 0) {
     throw new ApiError(400, "Insufficient wallet balance");
   }
@@ -21,7 +22,7 @@ async function adjustWalletBalance(db, { userId, delta, reason, reference }, trx
   await q("wallet_ledger").insert({
     wallet_id: wallet.id,
     entry_type: Number(delta) >= 0 ? "credit" : "debit",
-    amount: Math.abs(Number(delta)),
+    amount: Number(Math.abs(Number(delta)).toFixed(4)),
     reason,
     reference: reference || null,
   });

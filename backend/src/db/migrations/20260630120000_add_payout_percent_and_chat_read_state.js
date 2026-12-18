@@ -18,7 +18,14 @@ exports.up = async function up(knex) {
     payout_daily_return_percent: knex.ref("daily_return_percent"),
   });
 
-  if (knex.client.config.client === 'sqlite3') {
+  if (knex.client.config.client === "pg") {
+    await knex.raw(`
+      UPDATE investments i
+      SET payout_daily_return_percent = COALESCE(p.payout_daily_return_percent, p.daily_return_percent)
+      FROM investment_plans p
+      WHERE p.id = i.plan_id
+    `);
+  } else if (knex.client.config.client === "sqlite3") {
     const plans = await knex("investment_plans").select("id", "payout_daily_return_percent", "daily_return_percent");
     for (const p of plans) {
       await knex("investments").where("plan_id", p.id).update({

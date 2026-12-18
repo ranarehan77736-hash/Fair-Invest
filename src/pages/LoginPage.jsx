@@ -24,11 +24,11 @@ function LoginPage() {
   })
 
   const [form, setForm] = useState(() => {
+    localStorage.removeItem('fairinvest-saved-password')
     const savedEmail = localStorage.getItem('fairinvest-saved-email') || ''
-    const savedPassword = localStorage.getItem('fairinvest-saved-password') || ''
     return {
       email: savedEmail,
-      password: savedPassword,
+      password: '',
     }
   })
   const [submitting, setSubmitting] = useState(false)
@@ -44,21 +44,17 @@ function LoginPage() {
   const handlePasswordChange = (e) => {
     const val = e.target.value
     setForm((prev) => ({ ...prev, password: val }))
-    if (keepSignedIn) {
-      localStorage.setItem('fairinvest-saved-password', val)
-    }
   }
 
   const handleKeepSignedInToggle = (e) => {
     const checked = e.target.checked
     setKeepSignedIn(checked)
     localStorage.setItem('fairinvest-remember-me', checked ? 'true' : 'false')
+    localStorage.removeItem('fairinvest-saved-password')
     if (checked) {
       localStorage.setItem('fairinvest-saved-email', form.email)
-      localStorage.setItem('fairinvest-saved-password', form.password)
     } else {
       localStorage.removeItem('fairinvest-saved-email')
-      localStorage.removeItem('fairinvest-saved-password')
     }
   }
 
@@ -67,10 +63,10 @@ function LoginPage() {
     setErrorMsg('')
     setSubmitting(true)
 
+    localStorage.removeItem('fairinvest-saved-password')
     if (keepSignedIn) {
       localStorage.setItem('fairinvest-remember-me', 'true')
       localStorage.setItem('fairinvest-saved-email', form.email)
-      localStorage.setItem('fairinvest-saved-password', form.password)
     }
 
     const response = await login(form)

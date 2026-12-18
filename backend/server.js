@@ -1,2 +1,3 @@
-// Entry point for Node.js process / cPanel Application Manager
-require("./src/server.js");
+// Entry point for Node.js process
+const { startServer } = require("./src/server.js");
+startServer();

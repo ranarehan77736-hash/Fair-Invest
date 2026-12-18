@@ -13,6 +13,7 @@ const { signAccessToken, signRefreshToken } = require("../../utils/tokens");
 const { generateReferralCode, generateReferralLinkToken } = require("../../utils/referrals");
 const { getOrCreateWallet, adjustWalletBalance } = require("../../services/walletService");
 const { sendOTPEmail, OTP_PURPOSE, isSmtpConfigured } = require("../../services/emailService");
+const { insertReturningId } = require("../../utils/dbHelpers");
 
 const router = express.Router();
 
@@ -22,8 +23,8 @@ function normalizeEmail(value) {
 
 function assertSmtpReadyForOtp(purpose) {
   if (isSmtpConfigured()) return;
-  if (env.nodeEnv === "development") return;
-  const label = purpose === OTP_PURPOSE.passwordReset ? "password reset" : "email verification";
+  if (!env.isProduction) return;
+  const label = purpose === OTP_PURPOSE.passwordReset ? "Password reset" : "Email verification";
   throw new ApiError(
     503,
     `${label} email is not configured on the server. Please contact support.`,
@@ -32,9 +33,14 @@ function assertSmtpReadyForOtp(purpose) {
 
 async function deliverOtpEmail(email, otp, purpose) {
   if (!isSmtpConfigured()) {
+    if (env.isProduction) {
+      throw new ApiError(503, "Email service is not configured on the server.");
+    }
     // eslint-disable-next-line no-console
     console.log(`\n=================================================`);
-    console.log(`[OTP VERIFICATION CODE FOR ${email} (${purpose})]: ${otp}`);
+    // eslint-disable-next-line no-console
+    console.log(`[DEV OTP CODE FOR ${email} (${purpose})]: ${otp}`);
+    // eslint-disable-next-line no-console
     console.log(`=================================================\n`);
     return;
   }
@@ -43,10 +49,7 @@ async function deliverOtpEmail(email, otp, purpose) {
   } catch (err) {
     // eslint-disable-next-line no-console
     console.error(`[auth] Failed to send ${purpose} OTP to ${email}:`, err?.message || err);
-    // eslint-disable-next-line no-console
-    console.log(`\n=================================================`);
-    console.log(`[FALLBACK OTP CODE FOR ${email} (${purpose})]: ${otp}`);
-    console.log(`=================================================\n`);
+    throw new ApiError(502, "Unable to send verification email right now. Please try again shortly.");
   }
 }
 const authLimiter = rateLimit({
@@ -115,6 +118,7 @@ router.post(
         data: { otpRequired: false },
       });
     }
+    assertSmtpReadyForOtp(OTP_PURPOSE.signup);
     const email = normalizeEmail(req.body.email);
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
@@ -155,7 +159,7 @@ router.post(
 
     const passwordHash = await bcrypt.hash(password, 10);
     const userId = await db.transaction(async (trx) => {
-      const inserted = await trx("users").insert({
+      const nextUserId = await insertReturningId(trx, "users", {
         role_id: 1,
         name,
         email,
@@ -163,7 +167,6 @@ router.post(
         password_hash: passwordHash,
         country: "Pakistan",
       });
-      const nextUserId = Array.isArray(inserted) ? inserted[0] : inserted;
 
       await getOrCreateWallet(db, nextUserId, trx);
       await trx("settings").insert({ user_id: nextUserId });
@@ -356,19 +359,15 @@ router.post(
       throw new ApiError(503, "Password reset is temporarily unavailable. Please contact support.");
     }
 
+    assertSmtpReadyForOtp(OTP_PURPOSE.passwordReset);
     const email = normalizeEmail(req.body.email);
-    let user = await db("users").where({ email }).first();
+    const user = await db("users").where({ email }).first();
 
     if (!user) {
-      const defaultPassword = await bcrypt.hash("Password@12345", 10);
-      const [newId] = await db("users").insert({
-        role_id: 1,
-        name: email.split("@")[0] || "User",
-        email,
-        password_hash: defaultPassword,
+      return res.json({
+        success: true,
+        message: "If an account exists for this email, a password reset code has been sent.",
       });
-      user = (await db("users").where({ id: newId }).first()) || { id: newId, email };
-      await db("wallets").insert({ user_id: newId, balance: 0, locked_balance: 0 }).catch(() => {});
     }
 
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
@@ -383,15 +382,6 @@ router.post(
       type: "password_reset",
     });
 
-    // Print reset code in backend console for testing
-    // eslint-disable-next-line no-console
-    console.log(`\n=================================================`);
-    // eslint-disable-next-line no-console
-    console.log(`[PASSWORD RESET CODE FOR ${email}]: ${otp}`);
-    // eslint-disable-next-line no-console
-    console.log(`=================================================\n`);
-
-    // Send email to user inbox via SMTP if configured
     await deliverOtpEmail(email, otp, OTP_PURPOSE.passwordReset);
 
     const isSmtpReady = isSmtpConfigured();
@@ -399,8 +389,8 @@ router.post(
       success: true,
       message: isSmtpReady
         ? `Reset code sent to ${email}. Please check your email inbox.`
-        : `Reset code generated: ${otp}`,
-      devCode: otp,
+        : "Reset code generated (SMTP not configured in non-production mode).",
+      ...(!env.isProduction && !isSmtpReady ? { devCode: otp } : {}),
     });
   }),
 );

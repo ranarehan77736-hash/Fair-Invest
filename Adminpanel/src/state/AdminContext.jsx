@@ -31,12 +31,13 @@ export function AdminProvider({ children }) {
       return { ok: false, message: 'Not logged in' }
     }
     try {
-      let mePayload = null
-      try {
-        const meRes = await apiRequest('/users/me')
-        mePayload = meRes?.data || null
-      } catch (error) {
-        console.warn('Bootstrap auth check warning:', error.message)
+      const meRes = await apiRequest('/users/me')
+      const mePayload = meRes?.data || null
+      if (!mePayload || mePayload.role !== 'admin') {
+        clearTokens()
+        setIsAuthenticated(false)
+        setAdmin(null)
+        return { ok: false, message: 'Admin session is invalid or expired.' }
       }
 
       const endpoints = [
@@ -70,7 +71,7 @@ export function AdminProvider({ children }) {
         return fallback
       }
 
-      setAdmin(mePayload || { id: 1, name: 'Admin User', email: 'admin@fairinvest.com', role: 'admin' })
+      setAdmin(mePayload)
       setMetrics(unwrap(byKey.metrics, null))
       setUsers(unwrap(byKey.users, []))
       setTransactions(unwrap(byKey.transactions, []))
@@ -84,6 +85,11 @@ export function AdminProvider({ children }) {
       setIsAuthenticated(true)
       return { ok: true }
     } catch (error) {
+      if (error?.status === 401 || error?.status === 403) {
+        clearTokens()
+        setIsAuthenticated(false)
+        setAdmin(null)
+      }
       return { ok: false, message: error.message }
     }
   }, [])

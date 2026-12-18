@@ -7,23 +7,20 @@ const morgan = require("morgan");
 const rateLimit = require("express-rate-limit");
 
 const env = require("./config/env");
+const db = require("./db/knex");
 const { notFoundHandler, errorHandler } = require("./middleware/errorHandler");
 const apiRouter = require("./routes");
 const { writeAuditLog } = require("./utils/audit");
+const { ensureUploadDirs } = require("./utils/uploads");
 
 const app = express();
 app.set("trust proxy", 1);
-const uploadsRoot = path.join(process.cwd(), "uploads");
-if (!fs.existsSync(uploadsRoot)) {
-  fs.mkdirSync(uploadsRoot, { recursive: true });
-}
+
+ensureUploadDirs();
 
 const corsOptions = {
   origin(origin, callback) {
     if (!origin || env.isOriginAllowed(origin)) {
-      return callback(null, true);
-    }
-    if (String(origin).includes("fairinvest.site")) {
       return callback(null, true);
     }
     return callback(null, false);
@@ -45,12 +42,13 @@ const corsOptions = {
 app.use(cors(corsOptions));
 app.use(
   helmet({
-    // Allow frontend/admin domains to embed media served by API /uploads.
+    // SPA bundles load inline styles/fonts/charts; keep CORP cross-origin for /uploads.
+    contentSecurityPolicy: false,
     crossOriginResourcePolicy: { policy: "cross-origin" },
   }),
 );
-app.use(express.json());
-app.use(morgan("dev"));
+app.use(express.json({ limit: "2mb" }));
+app.use(morgan(env.isProduction ? "combined" : "dev"));
 app.use(
   rateLimit({
     windowMs: env.rateLimitWindowMs,
@@ -59,6 +57,8 @@ app.use(
     legacyHeaders: false,
     skip: (req) =>
       req.method === "OPTIONS" ||
+      req.path === "/health" ||
+      req.path === "/api/health" ||
       req.path.startsWith("/admin") ||
       req.path.startsWith("/api/admin"),
   }),
@@ -69,43 +69,106 @@ app.use("/uploads", (_req, res, next) => {
   res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
   next();
 });
-app.use("/uploads", express.static(uploadsRoot));
-app.get("/health", (_req, res) => {
-  res.json({
-    status: "online",
-    service: "FairInvest Production API",
-    timestamp: new Date().toISOString(),
-  });
+app.use("/uploads", express.static(env.uploadsDir));
+
+app.get("/health", async (_req, res) => {
+  try {
+    await db.raw("SELECT 1");
+    res.json({
+      status: "online",
+      service: "FairInvest Production API",
+      db: "connected",
+      timestamp: new Date().toISOString(),
+    });
+  } catch (error) {
+    res.status(503).json({
+      status: "degraded",
+      service: "FairInvest Production API",
+      db: "disconnected",
+      timestamp: new Date().toISOString(),
+    });
+  }
 });
 
 app.use("/api", apiRouter);
 
-const frontendRoot = env.frontendRoot || path.resolve(process.cwd(), "..");
-const frontendIndex = path.join(frontendRoot, "index.html");
-const adminRoot = path.join(frontendRoot, "admin");
-const adminIndex = path.join(adminRoot, "index.html");
-const canServeFrontend = fs.existsSync(frontendIndex);
-const canServeAdmin = fs.existsSync(adminIndex);
-
-if (canServeAdmin) {
-  app.use("/admin", express.static(adminRoot));
+function isBuiltSpaIndex(indexPath) {
+  if (!indexPath || !fs.existsSync(indexPath)) return false;
+  try {
+    const html = fs.readFileSync(indexPath, "utf8");
+    // Guard against accidentally serving an unbuilt Vite dev index.html.
+    if (html.includes("/src/main.jsx") || html.includes("/src/main.tsx")) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
-if (canServeFrontend) {
-  app.use(express.static(frontendRoot));
-  if (canServeAdmin) {
-    app.get(/^\/admin(?:\/.*)?$/, (_req, res) => {
-      res.sendFile(adminIndex);
-    });
+function resolveStaticDirs() {
+  if (!env.serveStatic) {
+    return { frontendDir: null, frontendIndex: null, adminDir: null, adminIndex: null };
   }
-  app.get(/^\/(?!api(?:\/|$)|admin(?:\/|$)).*$/, (_req, res) => {
+
+  const repoRoot = path.resolve(__dirname, "../..");
+  const frontendCandidates = [
+    env.frontendRoot ? path.resolve(env.frontendRoot) : null,
+    path.join(repoRoot, "dist"),
+  ].filter(Boolean);
+
+  let frontendDir = null;
+  let frontendIndex = null;
+  for (const dir of frontendCandidates) {
+    const candidateIndex = path.join(dir, "index.html");
+    if (isBuiltSpaIndex(candidateIndex)) {
+      frontendDir = dir;
+      frontendIndex = candidateIndex;
+      break;
+    }
+  }
+
+  const adminCandidates = [
+    env.adminRoot ? path.resolve(env.adminRoot) : null,
+    frontendDir ? path.join(frontendDir, "admin") : null,
+    path.join(repoRoot, "Adminpanel", "dist"),
+  ].filter(Boolean);
+
+  let adminDir = null;
+  let adminIndex = null;
+  for (const dir of adminCandidates) {
+    const candidateIndex = path.join(dir, "index.html");
+    if (isBuiltSpaIndex(candidateIndex)) {
+      adminDir = dir;
+      adminIndex = candidateIndex;
+      break;
+    }
+  }
+
+  return { frontendDir, frontendIndex, adminDir, adminIndex };
+}
+
+const { frontendDir, frontendIndex, adminDir, adminIndex } = resolveStaticDirs();
+
+if (adminDir && adminIndex) {
+  app.use((req, res, next) => {
+    if (req.method === "GET" && req.originalUrl === "/admin") {
+      return res.redirect(301, "/admin/");
+    }
+    return next();
+  });
+  app.use("/admin", express.static(adminDir));
+  app.get(/^\/admin(?:\/.*)?$/, (_req, res) => {
+    res.sendFile(adminIndex);
+  });
+}
+
+if (frontendDir && frontendIndex) {
+  app.use(express.static(frontendDir));
+  app.get(/^\/(?!api(?:\/|$)|admin(?:\/|$)|uploads(?:\/|$)|socket\.io(?:\/|$)).*$/, (_req, res) => {
     res.sendFile(frontendIndex);
   });
 } else {
-  // Pure API subdomain mode (api.fairinvest.site)
-  // Also mount apiRouter at root so endpoints resolve with or without /api prefix
-  app.use("/", apiRouter);
-
   app.get("/", (_req, res) => {
     res.json({
       status: "online",

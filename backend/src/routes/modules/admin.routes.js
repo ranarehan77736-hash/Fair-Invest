@@ -15,28 +15,13 @@ const { getEnrichedReferralNetwork } = require("../../services/referralNetworkSe
 const { creditPendingDailyProfitsForUserIds, creditPendingDailyProfitsForAllUsers, settleMaturedPrincipalsForAllUsers, getProfitBacklogSummary } = require("../../services/investmentProfitService");
 const { signAccessToken } = require("../../utils/tokens");
 const { safeJsonParse } = require("../../utils/jsonHelper");
+const { createImageUploader, resolveUploadPath } = require("../../utils/uploads");
+const { insertReturningId } = require("../../utils/dbHelpers");
 
 const router = express.Router();
-const uploadsRoot = path.join(process.cwd(), "uploads");
-const paymentsUploadDir = path.join(uploadsRoot, "payments");
-const plansUploadDir = path.join(uploadsRoot, "plans");
-for (const targetDir of [uploadsRoot, paymentsUploadDir, plansUploadDir]) {
-  if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
-}
-
-const upload = multer({
-  storage: multer.diskStorage({
-    destination(req, _file, callback) {
-      if (req.params.type === "payment") return callback(null, paymentsUploadDir);
-      return callback(null, plansUploadDir);
-    },
-    filename(_req, file, callback) {
-      const ext = path.extname(file.originalname || "");
-      const safeExt = ext && ext.length <= 8 ? ext.toLowerCase() : ".png";
-      callback(null, `${Date.now()}-${Math.round(Math.random() * 1e9)}${safeExt}`);
-    },
-  }),
-  limits: { fileSize: 5 * 1024 * 1024 },
+const upload = createImageUploader({
+  subdirResolver: (req) => (req.params.type === "payment" ? "payments" : "plans"),
+  maxFileSizeBytes: 5 * 1024 * 1024,
 });
 
 const moderationSchema = z.object({
@@ -624,7 +609,7 @@ router.post(
     const existing = await db("investment_plans").where({ slug }).first();
     if (existing) throw new ApiError(409, "A plan with this slug already exists");
 
-    const [id] = await db("investment_plans").insert({
+    const id = await insertReturningId(db, "investment_plans", {
       slug,
       name: payload.name,
       min_amount: payload.minAmount,
@@ -746,7 +731,7 @@ router.post(
   "/social-links",
   validate(createSocialLinkSchema),
   asyncHandler(async (req, res) => {
-    const [id] = await db("site_links").insert({
+    const id = await insertReturningId(db, "site_links", {
       title: req.body.title,
       url: req.body.url,
       is_active: req.body.isActive,
@@ -840,19 +825,18 @@ router.post(
   asyncHandler(async (req, res) => {
     let id;
     try {
-      const inserted = await db("payment_accounts").insert({
-      method: req.body.method,
-      display_name: req.body.displayName,
-      account_title: req.body.accountTitle || null,
-      account_number: req.body.accountNumber || null,
-      iban: req.body.iban || null,
-      phone: req.body.phone || null,
-      instructions: req.body.instructions || null,
+      id = await insertReturningId(db, "payment_accounts", {
+        method: req.body.method,
+        display_name: req.body.displayName,
+        account_title: req.body.accountTitle || null,
+        account_number: req.body.accountNumber || null,
+        iban: req.body.iban || null,
+        phone: req.body.phone || null,
+        instructions: req.body.instructions || null,
         logo_path: req.body.logoPath || null,
-      is_active: req.body.isActive,
-      sort_order: req.body.sortOrder,
-    });
-      id = Array.isArray(inserted) ? inserted[0] : inserted;
+        is_active: req.body.isActive,
+        sort_order: req.body.sortOrder,
+      });
     } catch (error) {
       if (isMethodEnumCompatError(error)) {
         throw new ApiError(
@@ -1173,8 +1157,8 @@ const deleteDepositHandler = asyncHandler(async (req, res) => {
   // 4. Safely clean up proof image from disk if exists
   if (deposit.proof_path) {
     try {
-      const filePath = path.join(process.cwd(), deposit.proof_path.replace(/^\//, ""));
-      if (fs.existsSync(filePath)) {
+      const filePath = resolveUploadPath(deposit.proof_path);
+      if (filePath && fs.existsSync(filePath)) {
         fs.unlinkSync(filePath);
       }
     } catch (fileErr) {
@@ -1276,10 +1260,13 @@ router.patch(
     if (!depositId) throw new ApiError(400, "Invalid deposit ID");
 
     await db.transaction(async (trx) => {
-      const deposit = await trx("deposits").where({ id: depositId }).first();
+      const deposit = await trx("deposits").where({ id: depositId }).forUpdate().first();
       if (!deposit) throw new ApiError(404, "Deposit not found");
 
       const alreadyCompleted = deposit.status === "completed";
+      if (alreadyCompleted && req.body.status !== "completed") {
+        throw new ApiError(400, "Completed deposit cannot be reverted");
+      }
       const transactionStatus = req.body.status === "rejected" ? "failed" : req.body.status;
       await trx("deposits").where({ id: depositId }).update({ status: req.body.status, updated_at: trx.fn.now() });
       await trx("transactions")
@@ -1298,7 +1285,7 @@ router.patch(
           trx,
         );
         const wallet = await getOrCreateWallet(db, deposit.user_id, trx);
-        const walletRow = await trx("wallets").where({ id: wallet.id }).first();
+        const walletRow = await trx("wallets").where({ id: wallet.id }).forUpdate().first();
         await trx("wallets")
           .where({ id: wallet.id })
           .update({
@@ -1340,7 +1327,7 @@ router.patch(
     if (!withdrawalId) throw new ApiError(400, "Invalid withdrawal ID");
 
     await db.transaction(async (trx) => {
-      const withdrawal = await trx("withdrawals").where({ id: withdrawalId }).first();
+      const withdrawal = await trx("withdrawals").where({ id: withdrawalId }).forUpdate().first();
       if (!withdrawal) throw new ApiError(404, "Withdrawal not found");
       if (withdrawal.status === "completed" || withdrawal.status === "rejected") {
         throw new ApiError(400, "Withdrawal already finalized");

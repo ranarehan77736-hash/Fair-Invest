@@ -34,7 +34,7 @@ function pickRowValue(row, ...keys) {
 function isDuplicateEntryError(error) {
   const code = String(error?.code || "");
   const message = String(error?.message || "").toLowerCase();
-  return code === "ER_DUP_ENTRY" || code === "SQLITE_CONSTRAINT" || message.includes("duplicate");
+  return code === "ER_DUP_ENTRY" || code === "SQLITE_CONSTRAINT" || code === "23505" || message.includes("duplicate");
 }
 
 function readCountValue(row, ...keys) {
@@ -44,6 +44,9 @@ function readCountValue(row, ...keys) {
 }
 
 function extractRawRows(result) {
+  if (Array.isArray(result?.rows)) {
+    return result.rows;
+  }
   if (Array.isArray(result?.[0]) && result[0].length && typeof result[0][0] === "object") {
     return result[0];
   }

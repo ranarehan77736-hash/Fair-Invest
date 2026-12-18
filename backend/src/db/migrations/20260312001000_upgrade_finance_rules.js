@@ -29,7 +29,33 @@ exports.up = async function up(knex) {
     table.unique(["investment_id", "day_index"]);
   });
 
-  if (knex.client.config.client !== 'sqlite3') {
+  const client = knex.client.config.client;
+  if (client === "pg") {
+    await knex.raw(`ALTER TABLE payment_accounts DROP CONSTRAINT IF EXISTS payment_accounts_method_check`);
+    await knex.raw(`
+      ALTER TABLE payment_accounts
+      ADD CONSTRAINT payment_accounts_method_check
+      CHECK (method IN ('bank_transfer','easypaisa','jazzcash','nayapay','sadapay','digit_plus','crypto'))
+    `);
+    await knex.raw(`ALTER TABLE deposits DROP CONSTRAINT IF EXISTS deposits_method_check`);
+    await knex.raw(`
+      ALTER TABLE deposits
+      ADD CONSTRAINT deposits_method_check
+      CHECK (method IN ('bank_transfer','easypaisa','jazzcash','nayapay','sadapay','digit_plus','crypto'))
+    `);
+    await knex.raw(`ALTER TABLE withdrawals DROP CONSTRAINT IF EXISTS withdrawals_method_check`);
+    await knex.raw(`
+      ALTER TABLE withdrawals
+      ADD CONSTRAINT withdrawals_method_check
+      CHECK (method IN ('bank_transfer','easypaisa','jazzcash','nayapay','sadapay','digit_plus','crypto'))
+    `);
+    await knex.raw(`ALTER TABLE deposits DROP CONSTRAINT IF EXISTS deposits_status_check`);
+    await knex.raw(`
+      ALTER TABLE deposits
+      ADD CONSTRAINT deposits_status_check
+      CHECK (status IN ('pending','completed','rejected'))
+    `);
+  } else if (client !== "sqlite3") {
     await knex.raw(`
       ALTER TABLE payment_accounts
       MODIFY method ENUM('bank_transfer','easypaisa','jazzcash','nayapay','sadapay','digit_plus','crypto') NOT NULL
@@ -53,7 +79,17 @@ exports.up = async function up(knex) {
  * @param {import('knex').Knex} knex
  */
 exports.down = async function down(knex) {
-  if (knex.client.config.client !== 'sqlite3') {
+  const client = knex.client.config.client;
+  if (client === "pg") {
+    await knex.raw(`ALTER TABLE deposits DROP CONSTRAINT IF EXISTS deposits_status_check`);
+    await knex.raw(`ALTER TABLE deposits ADD CONSTRAINT deposits_status_check CHECK (status IN ('pending','completed','failed'))`);
+    await knex.raw(`ALTER TABLE withdrawals DROP CONSTRAINT IF EXISTS withdrawals_method_check`);
+    await knex.raw(`ALTER TABLE withdrawals ADD CONSTRAINT withdrawals_method_check CHECK (method IN ('bank_transfer','easypaisa'))`);
+    await knex.raw(`ALTER TABLE deposits DROP CONSTRAINT IF EXISTS deposits_method_check`);
+    await knex.raw(`ALTER TABLE deposits ADD CONSTRAINT deposits_method_check CHECK (method IN ('card','bank_transfer','easypaisa'))`);
+    await knex.raw(`ALTER TABLE payment_accounts DROP CONSTRAINT IF EXISTS payment_accounts_method_check`);
+    await knex.raw(`ALTER TABLE payment_accounts ADD CONSTRAINT payment_accounts_method_check CHECK (method IN ('bank_transfer','easypaisa'))`);
+  } else if (client !== "sqlite3") {
     await knex.raw(`
       ALTER TABLE deposits
       MODIFY status ENUM('pending','completed','failed') NOT NULL DEFAULT 'pending'

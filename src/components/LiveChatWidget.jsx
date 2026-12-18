@@ -25,6 +25,10 @@ function LiveChatWidget({ isOpen: controlledOpen, onOpenChange }) {
       setConnecting(true)
       try {
         const roomRes = await request('/chat/room', { method: 'POST' })
+        if (!roomRes.ok) {
+          toast.error(roomRes.message || 'Could not start support chat. Please try again.')
+          return
+        }
         const room = roomRes?.data || {}
         const key = room.room_key || room.roomKey || ''
         if (!key) {
@@ -33,12 +37,14 @@ function LiveChatWidget({ isOpen: controlledOpen, onOpenChange }) {
         }
         setRoomKey(key)
         const messageRes = await request(`/chat/${encodeURIComponent(key)}/messages`)
-        const liveMessages = (messageRes?.data || []).map((item) => ({
-          id: item.id,
-          from: item.senderRole === 'user' ? 'user' : 'bot',
-          text: item.content,
-        }))
-        if (liveMessages.length) setMessages(liveMessages)
+        if (messageRes.ok) {
+          const liveMessages = (messageRes?.data || []).map((item) => ({
+            id: item.id,
+            from: item.senderRole === 'user' ? 'user' : 'bot',
+            text: item.content,
+          }))
+          if (liveMessages.length) setMessages(liveMessages)
+        }
       } catch (error) {
         toast.error(error.message || 'Support chat is temporarily unavailable.')
       } finally {
@@ -89,19 +95,17 @@ function LiveChatWidget({ isOpen: controlledOpen, onOpenChange }) {
     setInput('')
 
     try {
-      await request('/chat/message', {
+      const sendRes = await request('/chat/message', {
         method: 'POST',
         body: { roomKey, content: text },
       })
+      if (!sendRes.ok) {
+        toast.error(sendRes.message || 'Failed to send message.')
+        setMessages((prev) => prev.filter((m) => m.id !== userMessage.id))
+      }
     } catch (error) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: Date.now() + 2,
-          from: 'bot',
-          text: error.message || 'Support is temporarily offline. Please try again shortly.',
-        },
-      ])
+      toast.error(error.message || 'Support is temporarily offline. Please try again shortly.')
+      setMessages((prev) => prev.filter((m) => m.id !== userMessage.id))
     }
   }
 

@@ -6,6 +6,7 @@ const db = require("../../db/knex");
 const { requireAuth, requireRole } = require("../../middleware/auth");
 const validate = require("../../middleware/validate");
 const asyncHandler = require("../../utils/asyncHandler");
+const { insertReturningId } = require("../../utils/dbHelpers");
 
 const router = express.Router();
 
@@ -37,7 +38,7 @@ router.post(
   asyncHandler(async (req, res) => {
     let room = await db("chat_rooms").where({ user_id: req.user.id }).orderBy("id", "desc").first();
     if (!room) {
-      const [roomId] = await db("chat_rooms").insert({
+      const roomId = await insertReturningId(db, "chat_rooms", {
         room_key: crypto.randomUUID(),
         user_id: req.user.id,
         status: "open",
@@ -124,24 +125,24 @@ router.get(
             WHERE cm.room_id = cr.id
               AND cm.sender_role = 'user'
               AND (cr.admin_last_read_at IS NULL OR cm.created_at > cr.admin_last_read_at)
-          ) as unreadCount`,
+          ) as "unreadCount"`,
         ),
-        db.raw(`(SELECT MAX(cm.created_at) FROM chat_messages cm WHERE cm.room_id = cr.id) as lastMessageAt`),
+        db.raw(`(SELECT MAX(cm.created_at) FROM chat_messages cm WHERE cm.room_id = cr.id) as "lastMessageAt"`),
       )
       .orderByRaw(
         `(SELECT COUNT(*) FROM chat_messages cm
           WHERE cm.room_id = cr.id
             AND cm.sender_role = 'user'
             AND (cr.admin_last_read_at IS NULL OR cm.created_at > cr.admin_last_read_at)
-        ) DESC, lastMessageAt DESC, cr.updated_at DESC`,
+        ) DESC, (SELECT MAX(cm.created_at) FROM chat_messages cm WHERE cm.room_id = cr.id) DESC, cr.updated_at DESC`,
       );
 
     res.json({
       success: true,
       data: rooms.map((room) => ({
         ...room,
-        unreadCount: Number(room.unreadCount || 0),
-        lastMessageAt: room.lastMessageAt || room.updatedAt || room.createdAt,
+        unreadCount: Number(room.unreadCount ?? room.unreadcount ?? 0),
+        lastMessageAt: room.lastMessageAt ?? room.lastmessageat ?? room.updatedAt ?? room.createdAt,
       })),
     });
   }),

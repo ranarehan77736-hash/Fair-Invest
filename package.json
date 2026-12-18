@@ -3,11 +3,17 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "dev": "vite",
     "build": "node --max-old-space-size=4096 node_modules/vite/bin/vite.js build",
-    "build:admin": "cd Adminpanel && npm install && npm run build",
-    "build:all": "npm run build && npm run build:admin",
+    "build:admin": "npm --prefix Adminpanel ci && npm --prefix Adminpanel run build",
+    "build:all": "npm run build && npm --prefix Adminpanel run build",
+    "install:all": "npm ci && npm --prefix Adminpanel ci && npm --prefix backend ci",
+    "start": "npm --prefix backend start",
+    "start:railway": "npm --prefix backend run bootstrap && npm --prefix backend start",
     "pack:admin": "bash scripts/pack-admin.sh",
     "pack:site": "bash scripts/pack-site.sh",
     "pack:backend": "bash scripts/pack-backend.sh",

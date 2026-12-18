@@ -8,7 +8,6 @@ import { toast } from 'sonner'
 import { useAppContext } from '../context/AppContext.jsx'
 import { useTheme } from '../context/ThemeContext.jsx'
 import { API_BASE } from '../lib/api.js'
-import { investmentPlans as fallbackPlans } from '../data/mockData.js'
 
 const toAssetUrl = (path) => {
   if (!path) return ''
@@ -34,7 +33,7 @@ const toAssetUrl = (path) => {
 
 function InvestmentPlansPage() {
   const { investmentPlans, invest, user } = useAppContext()
-  const plansList = investmentPlans && investmentPlans.length > 0 ? investmentPlans : fallbackPlans
+  const plansList = Array.isArray(investmentPlans) ? investmentPlans : []
   const [draft, setDraft] = useState(null)
   const [submitting, setSubmitting] = useState(false)
 

@@ -12,6 +12,8 @@ const ApiError = require("../../utils/ApiError");
 const { getOrCreateWallet, adjustWalletBalance } = require("../../services/walletService");
 const { creditPendingDailyProfits, creditPendingDailyProfitsIfDue } = require("../../services/investmentProfitService");
 const { safeJsonParse } = require("../../utils/jsonHelper");
+const { createImageUploader } = require("../../utils/uploads");
+const { insertReturningId } = require("../../utils/dbHelpers");
 
 const router = express.Router();
 const PAYMENT_METHODS = [
@@ -95,24 +97,9 @@ async function assertWithdrawalCooldown(db, userId) {
   );
 }
 
-const uploadsRoot = path.join(process.cwd(), "uploads");
-const depositProofDir = path.join(uploadsRoot, "deposit-proofs");
-for (const targetDir of [uploadsRoot, depositProofDir]) {
-  if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
-}
-
-const uploadDepositProof = multer({
-  storage: multer.diskStorage({
-    destination(_req, _file, callback) {
-      callback(null, depositProofDir);
-    },
-    filename(_req, file, callback) {
-      const ext = path.extname(file.originalname || "");
-      const safeExt = ext && ext.length <= 8 ? ext.toLowerCase() : ".png";
-      callback(null, `${Date.now()}-${Math.round(Math.random() * 1e9)}${safeExt}`);
-    },
-  }),
-  limits: { fileSize: 8 * 1024 * 1024 },
+const uploadDepositProof = createImageUploader({
+  subdirResolver: "deposit-proofs",
+  maxFileSizeBytes: 8 * 1024 * 1024,
 });
 
 router.get(
@@ -159,7 +146,7 @@ router.post(
     await db.transaction(async (trx) => {
       const amount = Number(parsed.data.amount);
       const reference = `DEP-${Date.now()}`;
-      const [depositId] = await trx("deposits").insert({
+      const depositId = await insertReturningId(trx, "deposits", {
         user_id: req.user.id,
         amount,
         method: parsed.data.method,
